@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Phone test feed · Reel Life</title>
+<style>
+* { box-sizing: border-box; }
+html { color-scheme: dark; font: 14px ui-monospace,monospace; background: #151515; color: #eee; }
+body { margin: 0; }
+header { padding: 10px; background: #242424; }
+header p { margin: 0 0 8px; }
+button, input { font: inherit; }
+main { height: 100dvh; overflow-y: auto; scroll-snap-type: y mandatory; overscroll-behavior: contain; }
+article { position: relative; height: 100dvh; scroll-snap-align: start; scroll-snap-stop: always; overflow: hidden; background: #252525; border-block: 2px solid #fff4; }
+video { width: 100%; height: 100%; object-fit: cover; }
+.subject { display: grid; place-items: center; height: 100%; font-size: clamp(70px, 36vw, 180px); animation: drift 3s ease-in-out infinite alternate; }
+@keyframes drift { from { transform: translateY(-3%); } to { transform: translateY(3%); } }
+.heart { position: absolute; top: 61%; right: 4%; width: 12vw; max-width: 52px; padding: 0; border: 0; background: transparent; color: white; font-size: 40px; text-shadow: 0 0 3px #000; }
+.heart.on { color: #ff222a; }
+.caption { position: absolute; inset: auto 0 0; padding: 12px; background: #191919d9; }
+</style>
+</head>
+<body>
+<header>
+  <p>Phone test feed</p>
+  <p>Use the built-in tracking fixtures or load portrait videos from this device. Load videos named by expected category to make the walkthrough easy to score.</p>
+  <input type="file" accept="video/*" multiple aria-label="Choose test videos">
+  <button type="button">Open feed</button>
+</header>
+<main hidden aria-label="Test reels"></main>
+<script type="module">
+const settings = document.querySelector('header');
+const feed = document.querySelector('main');
+const input = document.querySelector('input');
+const fixtures = [
+  ['Food', '🍜', '#684837'], ['Beauty / fashion', '💄', '#6b4859'],
+  ['Money / luxury', '⌚', '#6d6136'], ['Comedy / memes', '😂', '#694d32'],
+  ['Pets / cute', '🐶', '#69614e'], ['Fitness / sport', '🏀', '#605731'],
+  ['Outrage / news', '🎙️', '#484e67'], ['Travel / scenery', '🏔️', '#3f6268'],
+  ['Music / dance', '🎸', '#553f69'], ['Ambiguous', '🐕 🏖️', '#655d4c'],
+  ['Outside categories', '🎮', '#303144'], ['Dark scene', '🌑', '#151515'],
+];
+const observer = new IntersectionObserver(entries => {
+  for (const entry of entries) {
+    const video = entry.target.querySelector('video');
+    if (!video) continue;
+    if (entry.isIntersecting) video.play().catch(() => {});
+    else video.pause();
+  }
+}, { root: feed, threshold: 0.8 });
+function add(name, index, file, symbol, background) {
+  const article = document.createElement('article');
+  article.style.background = background ?? '';
+  const media = document.createElement(file ? 'video' : 'div');
+  if (file) {
+    media.src = URL.createObjectURL(file);
+    media.muted = media.playsInline = media.loop = true;
+    media.preload = 'metadata';
+  } else {
+    media.className = 'subject';
+    media.textContent = symbol;
+    media.setAttribute('aria-hidden', 'true');
+  }
+  const heart = document.createElement('button');
+  heart.className = 'heart';
+  heart.type = 'button';
+  heart.setAttribute('aria-label', 'Like this reel');
+  const like = value => {
+    heart.classList.toggle('on', value);
+    heart.setAttribute('aria-pressed', String(value));
+    heart.textContent = value ? '♥' : '♡';
+  };
+  like(index === 1);
+  heart.onclick = () => like(!heart.classList.contains('on'));
+  media.ondblclick = () => like(true);
+  const caption = document.createElement('div');
+  caption.className = 'caption';
+  caption.textContent = (index + 1) + ' / ' + name;
+  article.append(media, heart, caption);
+  feed.append(article);
+  observer.observe(article);
+}
+settings.querySelector('button').onclick = () => {
+  if (input.files.length) {
+    Array.from(input.files).sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }))
+      .forEach((file, i) => add(file.name, i, file));
+  } else {
+    fixtures.forEach(([name, symbol, color], i) => add(name, i, null, symbol, color));
+  }
+  settings.hidden = true;
+  feed.hidden = false;
+};
+</script>
+</body>
+</html>
