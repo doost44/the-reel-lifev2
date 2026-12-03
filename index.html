@@ -1,13 +1,10 @@
 <!doctype html>
-<!-- The Reel Life's GitHub Pages site. Pages only serves files, so the eye
-     runs in Chrome here (web/js/eye/); the second card's links open the
-     prototype on a computer running the Python eye instead. -->
 <html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>The Reel Life</title>
-  <meta name="description" content="A live exhibit about watching reels. It runs in Chrome, with your cameras.">
+  <meta name="description" content="Explore the current Reel Life exhibit for A3 and the original A2 prototype.">
   <style>
     :root {
       --bg: #08090b;
@@ -67,7 +64,12 @@
 
     .card + .card { margin-top: 14px; }
 
-    h2 { margin: 0 0 8px; font-size: 15px; font-weight: 600; }
+    h2 { margin: 0 0 8px; font-size: 21px; font-weight: 600; }
+    h3 { margin: 0 0 8px; font-size: 15px; font-weight: 600; }
+    .current { border-color: var(--stroke-strong); }
+    .current > .button, .current .installation { margin-top: 16px; }
+    .legacy { margin-top: 36px; }
+    .legacy > p { color: var(--muted); margin-bottom: 16px; }
     p { margin: 0; }
     .card p { color: var(--muted); }
     .card p + p { margin-top: 12px; }
@@ -127,31 +129,46 @@
     <h1>The Reel Life</h1>
     <p class="about">A live exhibit about watching reels. Put your phone on the platform and watch with something that has never seen one.</p>
 
-    <section class="card" aria-labelledby="open-heading">
-      <h2 id="open-heading">Run it here, in Chrome</h2>
-      <a class="button primary" href="web/screen.html?id=reelface">Open the prototype</a>
+    <section class="card current" aria-labelledby="current-heading">
+      <h2 id="current-heading">V2 / A3 · Current exhibit</h2>
+      <p>Use this version for the A3 walkthrough. The exhibit tracks your scrolling, assigns a profile after 15 readable reels or two minutes, and lets you review your result and choose whether to keep your portrait on the wall.</p>
+      <a class="button primary" href="rebuild/exhibit.html?sim&amp;nocam">Open the A3 browser simulator</a>
+      <p class="installation">For the full installation with cameras, the portrait wall and Wi-Fi profile pickup, download the build and open <strong>Launch Exhibit.cmd</strong> on Windows with Python 3 and Microsoft Edge installed.</p>
       <div class="more">
-        <a class="button" href="web/look.html">Look</a>
-        <a class="button" href="web/editor.html">Setup</a>
+        <a class="button" href="https://github.com/doost44/the-reel-lifev2/archive/refs/heads/main.zip">Download the A3 build</a>
+        <a class="button" href="rebuild/wall.html">View the portrait wall</a>
       </div>
-      <p>Nothing to install: the eye runs in the browser, with this computer's cameras. Use Chrome or Edge.</p>
-      <p>The first time, open Setup, press Refresh devices and allow the cameras (and window management, to open screens on other monitors). Then choose the phone camera and the face camera. Keep one page of it open: the first one opened runs the eye.</p>
-      <p>Click the prototype once after it opens, so it goes fullscreen and the browser lets it speak.</p>
     </section>
 
-    <section class="card" aria-labelledby="start-heading">
-      <h2 id="start-heading">Or with the Python eye</h2>
-      <p>On a computer running the Python eye these open it instead, with the visitor's QR code and footage recording. In the project folder, run:</p>
-      <code>.\run.ps1 -OpenScreens</code>
-      <p>(on a Mac, <code style="display:inline;padding:2px 6px;margin:0">./run.sh --open-screens</code>). That also opens the exhibit fullscreen on its monitor with sound on, so no click is needed.</p>
-      <div class="more">
-        <a class="button" href="http://localhost:8765/screen.html?id=reelface">Prototype</a>
-        <a class="button" href="http://localhost:8765/editor">Setup</a>
-      </div>
-      <p>If the exhibit doesn't open, its monitor isn't connected or has changed. Go to Setup, choose the monitor and press Open fullscreen.</p>
-    </section>
+    <section class="legacy" aria-labelledby="legacy-heading">
+      <h2 id="legacy-heading">V1 / A2 · Original prototype</h2>
+      <p>Use this version to revisit the A2 prototype. It demonstrates the original camera setup and lets you adjust how the face responds to scrolling.</p>
 
-    <section class="card"><h2>Current exhibit</h2><a class="button primary" href="rebuild/exhibit.html?sim">Open the exhibit demo</a></section>
+      <section class="card" aria-labelledby="open-heading">
+        <h3 id="open-heading">Run it in Chrome or Edge</h3>
+        <a class="button primary" href="web/screen.html?id=reelface">Open the A2 prototype</a>
+        <div class="more">
+          <a class="button" href="web/look.html">Look</a>
+          <a class="button" href="web/editor.html">Setup</a>
+        </div>
+        <p>Nothing to install: the eye runs in the browser, with this computer's cameras. Use Chrome or Edge.</p>
+        <p>The first time, open Setup, press Refresh devices and allow the cameras (and window management, to open screens on other monitors). Then choose the phone camera and the face camera. Keep one page of it open: the first one opened runs the eye.</p>
+        <p>Click the prototype once after it opens, so it goes fullscreen and the browser lets it speak.</p>
+      </section>
+
+      <section class="card" aria-labelledby="start-heading">
+        <h3 id="start-heading">Run it with the Python eye</h3>
+        <p>On a computer running the Python eye these open it instead, with the visitor's QR code and footage recording. In the project folder, run:</p>
+        <code>.\run.ps1 -OpenScreens</code>
+        <p>(on a Mac, <code style="display:inline;padding:2px 6px;margin:0">./run.sh --open-screens</code>). That also opens the exhibit fullscreen on its monitor with sound on, so no click is needed.</p>
+        <div class="more">
+          <a class="button" href="http://localhost:8765/screen.html?id=reelface">Prototype</a>
+          <a class="button" href="http://localhost:8765/editor">Setup</a>
+        </div>
+        <p>If the exhibit doesn't open, its monitor isn't connected or has changed. Go to Setup, choose the monitor and press Open fullscreen.</p>
+      </section>
+
+    </section>
     <footer><a href="https://github.com/doost44/the-reel-lifev2">Source on GitHub</a></footer>
   </main>
 </body>
