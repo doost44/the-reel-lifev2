@@ -21,7 +21,9 @@ test('a full visit runs idle to idle and sorts the visitor', () => {
   assert.equal(visit.stage, 'consent');
   bus.emit('phone.placed');
   assert.equal(visit.stage, 'you');
-  for (const r of VISITORS.Gamma) bus.emit('reel.ended', r);
+  for (const r of VISITORS.Gamma.slice(0, 14)) bus.emit('reel.ended', r);
+  assert.equal(visit.stage, 'assessing');
+  bus.emit('reel.ended', VISITORS.Gamma[14]);
   assert.equal(visit.stage, 'sorted');
   assert.equal(visit.verdict.caste, 'Gamma');
   wait(6);
@@ -29,9 +31,11 @@ test('a full visit runs idle to idle and sorts the visitor', () => {
   bus.emit('task.done', { passed: true, proof: '3 of 3 accepted.' });
   assert.equal(visit.stage, 'proof');
   assert.equal(visit.outcome.to, 'Gamma');
-  wait(6 + 12 + 3 + 1);
+  wait(6); bus.emit('portrait.choice', { keep: true });
+  bus.emit('debrief.continue');
+  bus.emit('force', { stage: 'reset' }); wait(4);
   assert.equal(visit.stage, 'idle');
-  assert.deepEqual(stages, ['seen', 'consent', 'you', 'assessing', 'sorted', 'task', 'proof', 'wipe', 'reset', 'idle']);
+  assert.deepEqual(stages, ['seen', 'consent', 'you', 'assessing', 'sorted', 'task', 'proof', 'choice', 'debrief', 'wipe', 'reset', 'idle']);
 });
 
 test('the wipe forgets everything', () => {
@@ -107,7 +111,9 @@ test('a failed Alpha or Epsilon is Invalid', () => {
 test('the wipe forgets the outcome too', () => {
   const { bus, visit, wait } = sortedAs('Beta');
   bus.emit('task.done', { passed: true, proof: 'ok' });
-  wait(6 + 12 + 4);
+  wait(6); bus.emit('portrait.choice', { keep: true });
+  bus.emit('debrief.continue');
+  bus.emit('force', { stage: 'reset' }); wait(4);
   assert.equal(visit.outcome, null);
   assert.equal(visit.stage, 'idle');
 });
@@ -125,26 +131,40 @@ test('the wipe says what is kept, and STOP keeps nothing', () => {
     bus.emit('person.seen'); wait(5); bus.emit('phone.placed');
     if (stop) { bus.emit('reel.ended', { watched: 3 }); bus.emit('stop'); return visit.line(); }
     for (const r of VISITORS.Gamma) bus.emit('reel.ended', r);
-    wait(6); bus.emit('task.done', { passed: true, proof: 'ok' }); wait(6.25);
+    wait(6); bus.emit('task.done', { passed: true, proof: 'ok' }); wait(6.25); bus.emit('portrait.choice', {keep:true}); bus.emit('debrief.continue');
     assert.equal(visit.stage, 'wipe');
     return visit.line();
   };
-  assert.match(run(false), /The wall keeps you as I saw you/);
-  assert.match(run(true), /Nothing kept/);
+  assert.match(run(false), /Take your exhibit profile/);
+  assert.match(run(true), /Session ended/);
 });
 
-test('a visitor who shows nothing is nudged, then guessed', () => {
+test('the two-minute timer starts at phone placement, even with no readable reels', () => {
+  const { bus, visit, wait } = rig();
+  bus.emit('person.seen'); wait(125);
+  assert.equal(visit.stage, 'consent');
+  bus.emit('phone.placed');
+  wait(26);
+  assert.match(visit.line(), /Adjust your phone/);
+  wait(93);
+  assert.equal(visit.stage, 'you');
+  assert.equal(visit.scrollTimeLeft(), 1);
+  wait(1);
+  assert.equal(visit.stage, 'sorted');
+  assert.equal(visit.verdict.signals.reels, 0);
+});
+
+test('the first readable reel does not restart the two-minute limit', () => {
   const { bus, visit, wait } = rig();
   bus.emit('person.seen'); wait(5); bus.emit('phone.placed');
-  const lines = []; bus.on('stage', (s) => lines.push(s.line));
-  wait(24);
-  assert.equal(visit.stage, 'you');
-  wait(2);
-  assert.equal(visit.stage, 'you');
-  assert.match(lines.at(-1), /nothing to show me/);
-  wait(5);
+  wait(45);
+  for (const reel of VISITORS.Gamma.slice(0, 14)) bus.emit('reel.ended', reel);
+  wait(74);
+  assert.equal(visit.stage, 'assessing');
+  assert.equal(visit.scrollTimeLeft(), 1);
+  wait(1);
   assert.equal(visit.stage, 'sorted');
-  assert.equal(visit.verdict.caste, 'Epsilon');
+  assert.equal(visit.verdict.signals.reels, 14);
 });
 
 // Charlie, Nov 30: the wall keeps the visitor unless they press STOP during the wipe.
@@ -153,28 +173,77 @@ function toWipe() {
   r.bus.emit('person.seen'); r.wait(5); r.bus.emit('phone.placed');
   for (const x of VISITORS.Gamma) r.bus.emit('reel.ended', x);
   r.wait(6); r.bus.emit('task.done', { passed: true, proof: 'ok.' }); r.wait(6);
-  assert.equal(r.visit.stage, 'wipe');
+  r.wait(300);
+  assert.equal(r.visit.stage, 'choice');
   return r;
 }
 
-test('STOP during the wipe erases the face from the wall, and the wipe runs on', () => {
+test('only an explicit No erases the portrait and opens pickup', () => {
   const { bus, visit, wait } = toWipe();
   const seen = []; bus.on('stage', (s) => seen.push(s));
-  assert.match(visit.line(), /Press STOP to erase your face/);
+  assert.match(visit.line(), /May we use/);
   bus.emit('stop');
+  assert.equal(visit.stage, 'choice');
+  bus.emit('portrait.choice', { keep: false });
+  assert.equal(visit.stage, 'debrief');
+  bus.emit('debrief.continue');
   assert.equal(visit.stage, 'wipe');
   assert.equal(seen.at(-1).endedBy, 'erase');
-  assert.match(seen.at(-1).line, /Erased/);
+  assert.match(seen.at(-1).line, /Take your exhibit profile/);
   bus.emit('stop'); // a second press changes nothing
   assert.equal(visit.endedBy, 'erase');
-  wait(12 + 3 + 1);
+  wait(3600);
+  assert.equal(visit.stage, 'wipe');
+  bus.emit('force', { stage: 'reset' }); wait(4);
   assert.equal(visit.stage, 'idle');
 });
 
 test('without STOP the wipe keeps the face (no erase)', () => {
   const { bus, visit, wait } = toWipe();
   const seen = []; bus.on('stage', (s) => seen.push(s));
-  wait(12 + 3 + 1);
+  bus.emit('portrait.choice', { keep:true });
+  bus.emit('debrief.continue');
+  wait(3600);
+  assert.equal(visit.stage, 'wipe');
+  bus.emit('force', { stage: 'reset' }); wait(4);
   assert.ok(seen.every((s) => s.endedBy !== 'erase'));
   assert.equal(visit.stage, 'idle');
+});
+test('repeated transition ids and post-sort inputs cannot change the result', () => {
+  const { bus, visit } = rig();
+  bus.emit('person.seen'); bus.emit('phone.placed');
+  const first = { watched: 3, category: 'Food', transition: 'first' };
+  bus.emit('reel.ended', first); bus.emit('reel.ended', first);
+  assert.equal(visit.reels.length, 1);
+  for (let i = 1; i < 15; i++) bus.emit('reel.ended', { watched: 3, category: 'Food', transition: String(i) });
+  bus.emit('reel.ended', { watched: 3, category: 'Food', transition: 'late' });
+  assert.equal(visit.stage, 'sorted');
+  assert.equal(visit.reels.length, 15);
+});
+
+test('an operator correction with no category reports an unreadable reel once', () => {
+  const { bus, visit, wait } = rig();
+  bus.emit('operator.swipe');
+  assert.equal(visit.reels.length, 0);
+  bus.emit('person.seen'); bus.emit('phone.placed'); wait(4);
+  bus.emit('operator.swipe', { handled: true });
+  assert.equal(visit.reels.length, 0);
+  let unreadable = 0; bus.on('reel.unreadable', () => unreadable++);
+  bus.emit('operator.swipe'); bus.emit('operator.swipe');
+  assert.equal(unreadable, 1);
+  assert.equal(visit.reels.length, 0);
+});
+
+test('unreadable reels leave progress, likes and sorting unchanged', () => {
+  const { bus, visit } = rig();
+  bus.emit('person.seen'); bus.emit('phone.placed');
+  for (const reel of VISITORS.Gamma.slice(0, 14)) bus.emit('reel.ended', reel);
+  const guess = visit.guess;
+  bus.emit('reel.ended', { watched: 22, liked: true, category: 'Unreadable' });
+  bus.emit('reel.ended', { watched: 8, liked: true, category: null });
+  assert.equal(visit.stage, 'assessing');
+  assert.equal(visit.reels.length, 14);
+  assert.equal(visit.guess, guess);
+  bus.emit('reel.ended', VISITORS.Gamma[14]);
+  assert.equal(visit.stage, 'sorted');
 });

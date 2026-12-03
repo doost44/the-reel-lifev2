@@ -195,6 +195,18 @@ function orderCorners(quad) {
   return ordered.map((p) => p.map(f32));
 }
 
+// On the platform, a centered screen should retain opposite edges of similar length.
+function platformWeight(quad, width, height, rotate) {
+  const [x, y] = meanOf(quad);
+  const distance = Math.hypot(x / width - 0.5, y / height - 0.54);
+  const corners = orderCorners(quad);
+  const [top, right, bottom, left] = sides(corners);
+  const skew = Math.max(top / bottom, bottom / top, left / right, right / left);
+  const pitch = Math.abs(corners[0][1] - corners[1][1]) + Math.abs(corners[2][1] - corners[3][1]);
+  if (distance > 0.30 || skew > 1.35 || (rotate % 180 === 0 && pitch > Math.hypot(width, height) * 0.13)) return 0;
+  return Math.exp(-16 * distance ** 2) / skew;
+}
+
 // Keep a short side as the top.
 function portrait(quad) {
   const s = sides(quad);
@@ -365,6 +377,77 @@ export function valueOf(frame, out) {
 }
 
 // The lit phone screen at any angle: four straight edges with a dark bezel just outside them.
+// Recover a screen from its two long edges when dark reel content breaks
+// the bright rectangle into pieces. Fit each edge independently so the
+// phone can tilt, and infer the ends from the visible line segments.
+function phoneLight(value, quad) {
+  const pixels = value.data;
+  let lit = 0;
+  for (let row = 1; row <= 9; row++) {
+    const fraction = row / 10;
+    const left = add(quad[0], scale(sub(quad[3], quad[0]), fraction));
+    const right = add(quad[1], scale(sub(quad[2], quad[1]), fraction));
+    for (let col = 1; col <= 7; col++) {
+      const [x, y] = add(left, scale(sub(right, left), col / 8)).map(Math.round);
+      if (x >= 0 && x < value.cols && y >= 0 && y < value.rows && pixels[y * value.cols + x] > 95) lit++;
+    }
+  }
+  return lit / 63;
+}
+
+function findPairedEdges(value, settings, mat) {
+  const cv = cvLib();
+  const { rows: height, cols: width } = value;
+  const edges = mat(), lines = mat();
+  cv.Canny(value, edges, 16, 46);
+  cv.HoughLinesP(edges, lines, 1, Math.PI / 180, Math.round(height * 0.065), height * 0.14, height * 0.085);
+  const long = [];
+  for (let i = 0; i < lines.data32S.length; i += 4) {
+    const [ax, ay, bx, by] = lines.data32S.subarray(i, i + 4);
+    const [x, y, right, bottom] = ay <= by ? [ax, ay, bx, by] : [bx, by, ax, ay];
+    const length = bottom - y;
+    if (length < height * 0.145 || Math.abs(right - x) > length * 0.38) continue;
+    long.push({ x, y, bottom, length, slope: (right - x) / length });
+  }
+  long.sort((a, b) => b.length - a.length);
+  const candidates = long.slice(0, 32);
+  const atY = (line, y) => line.x + (y - line.y) * line.slope;
+  let best = null, score = 0;
+  for (let i = 0; i < candidates.length; i++) {
+    for (const other of candidates.slice(i + 1)) {
+      const line = candidates[i];
+      const overlapTop = Math.max(line.y, other.y);
+      const overlapBottom = Math.min(line.bottom, other.bottom);
+      const overlap = overlapBottom - overlapTop;
+      if (overlap < height * 0.16 || Math.abs(line.slope - other.slope) > 0.17) continue;
+      const middle = (overlapTop + overlapBottom) / 2;
+      const [left, right] = atY(line, middle) <= atY(other, middle) ? [line, other] : [other, line];
+      const across = atY(right, middle) - atY(left, middle);
+      if (across < height * 0.20 || across > height * 0.53) continue;
+      const high = Math.min(left.y, right.y);
+      const low = Math.max(left.bottom, right.bottom);
+      const tall = Math.min(across * 2.25, Math.max(low - high, across * 1.94));
+      if (tall < height * 0.44 || overlap < tall * 0.32) continue;
+      const top = (high + low - tall) / 2, bottom = top + tall;
+      const inset = across * 0.035;
+      const quad = [[atY(left, top) + inset, top], [atY(right, top) - inset, top],
+        [atY(right, bottom) - inset, bottom], [atY(left, bottom) + inset, bottom]];
+      if (!plausible(quad) || top < -height * 0.18 || bottom > height * 1.18) continue;
+      const weight = platformWeight(quad, width, height, settings.rotate);
+      if (!weight) continue;
+      const visible = phoneLight(value, quad);
+      if (visible < 0.085) continue;
+      const support = edgeSupport(value, quad, settings.max_bezel_brightness + 28);
+      const candidateScore = weight * (0.45 + support) * Math.min(1, overlap / tall) * Math.sqrt(visible) * Math.sqrt(tall / height);
+      if (candidateScore > score) {
+        score = candidateScore;
+        best = quad;
+      }
+    }
+  }
+  return score >= 0.10 ? best : null;
+}
+
 export function findScreen(frame, settings) {
   const cv = cvLib();
   return withMats((mat, keep) => {
@@ -394,12 +477,17 @@ export function findScreen(frame, settings) {
             const share = cv.contourArea(contour) / frameArea;
             if (share < settings.min_area || share > settings.max_area) continue;
             const { x, y, width, height } = cv.boundingRect(contour);
-            if (x <= 1 || y <= 1 || x + width >= value.cols - 1 || y + height >= value.rows - 1) continue; // cut off by the edge
+            const clipped = [x <= 1, y <= 1, x + width >= value.cols - 1, y + height >= value.rows - 1].filter(Boolean).length;
+            if (clipped && (!settings.track_clipped || clipped > 1)) continue;
             const quad = fitQuad(contour, value, maxBezel);
             if (!quad || !plausible(quad)) continue;
+            const verticalSize = Math.max(...quad.map(point => point[1])) - Math.min(...quad.map(point => point[1]));
+            if (settings.prefer_center && verticalSize < value.rows * 0.38) continue;
             const support = edgeSupport(value, quad, maxBezel);
-            if (support < settings.min_edge_support || fill(value, quad, level) < settings.min_screen_fill) continue;
-            const score = support * Math.sqrt(area(quad) / frameArea);
+            const minSupport = clipped ? settings.min_edge_support * 0.86 : settings.min_edge_support;
+            if (support < minSupport || fill(value, quad, level) < settings.min_screen_fill) continue;
+            const weight = settings.prefer_center ? platformWeight(quad, value.cols, value.rows, settings.rotate) : 1;
+            const score = weight * support * Math.sqrt(area(quad) / frameArea);
             if (score > bestScore) {
               best = quad;
               bestScore = score;
@@ -411,6 +499,9 @@ export function findScreen(frame, settings) {
       } finally {
         contours.delete();
       }
+    }
+    if (settings.prefer_center && (!best || bestScore < 0.24)) {
+      best = findPairedEdges(value, settings, mat) ?? best;
     }
     return best === null ? null : orderCorners(best.map((p) => scale(p, 2)));
   });
@@ -479,7 +570,10 @@ export function trackScreen(value, quad, settings) {
     const found = sideRows(side).filter((i) => seen[i]).map((i) => edges[i]);
     return found.length >= 6 && !ignored.has(side) ? robustLine(found) : null;
   });
-  if (lines.filter((line) => line === null).length > 1) return [null, seenShare];
+  const missing = lines.flatMap((line, side) => line === null ? [side] : []);
+  const clipped = missing.every(side => [quad[side], quad[(side + 1) % 4]].some(([x, y]) =>
+    x <= 3 || y <= 3 || x >= value.cols - 4 || y >= value.rows - 4));
+  if (missing.length > 1 && !(settings.track_clipped && missing.length === 2 && clipped)) return [null, seenShare];
   lines.forEach((line, side) => {
     if (line === null) { // keep this side where it was
       const a = quad[side];
@@ -496,6 +590,18 @@ export function trackScreen(value, quad, settings) {
     corners.push(corner.map(f32));
   }
   return [corners, seenShare];
+}
+
+function screenPatch(warped, left, right, top, bottom, stride) {
+  const pixels = [];
+  for (let y = top; y < bottom; y += stride) {
+    for (let x = left; x < right; x += stride) pixels.push(warped[y * WARP_WIDTH + x]);
+  }
+  return pixels;
+}
+
+function difference(before, after) {
+  return before.reduce((total, value, i) => total + Math.abs(value - after[i]), 0) / before.length;
 }
 
 export class Detector {
@@ -535,6 +641,7 @@ export class Detector {
     const wasLocked = this.zone !== null;
     this.zone = zone ? zone.map(([x, y]) => [f32(x), f32(y)]) : null;
     if (wasLocked && this.zone === null) this.quad = null; // unlocked: find the phone afresh
+    this.candidateQuad = null;
   }
 
   zoneFromQuad([width, height]) {
@@ -544,7 +651,12 @@ export class Detector {
 
   // Look at one frame (an RGBA Mat) taken at time t (seconds). Returns phone and swipe events.
   process(frame, t) {
+    const before = this.quad;
     this.updateQuad(frame, t);
+    if (this.settings.prefer_center && before && this.quad && this.zone === null) {
+      const move = this.quad.reduce((sum, point, i) => sum + norm(sub(point, before[i])), 0) / 4;
+      if (move > frame.rows * 0.035) this.movedUntil = t + 0.12;
+    }
     this.warped = this.quad !== null ? this.warp(frame) : null;
     const visible = this.warped !== null && this.looksLikeScreen(this.warped);
     // A dark reel can hide the outline; keep the last one while the screen area still looks like a screen.
@@ -552,11 +664,20 @@ export class Detector {
       if (t - (this.lostSince ?? t) > this.settings.hold_seconds) this.quad = null;
     }
     this.visible = visible;
+    this.stable = visible && t >= (this.movedUntil ?? -Infinity);
     const events = this.updatePresence(visible, t);
-    if (visible) events.push(...this.trackMotion(this.warped, t));
+    if (this.stable) {
+      const motion = this.trackMotion(this.warped, t);
+      events.push(...motion);
+      if (this.settings.caption_transitions) {
+        if (motion.length) this.caption = null;
+        else events.push(...this.trackCaptionChange(this.warped, t));
+      }
+    }
     else {
       this.previous = null;
       this.run = null;
+      this.caption = null;
     }
     return events;
   }
@@ -573,8 +694,14 @@ export class Detector {
       const [tracked, seen] = trackScreen(value, this.quad, this.settings);
       // The phone's proportions only change so much with tilt; an outline that's drifted onto a hand changes them a lot.
       const keepsShape = tracked !== null && Math.abs(aspect(tracked) / this.foundAspect - 1) < 0.25;
-      if (tracked !== null && keepsShape && plausible(tracked) && close(tracked, this.quad)) {
-        this.quad = portrait(tracked);
+      const staysOnPlatform = tracked !== null && (!this.settings.prefer_center ||
+        platformWeight(tracked, width, height, this.settings.rotate) > 0);
+      if (tracked !== null && keepsShape && staysOnPlatform && plausible(tracked) && close(tracked, this.quad)) {
+        const ordered = portrait(tracked);
+        this.quad = this.settings.prefer_center
+          ? this.quad.map((corner, i) => add(scale(corner, 0.68), scale(ordered[i], 0.32)))
+          : ordered;
+        this.candidateQuad = null;
         this.quadFound = true;
         this.tracking = seen;
         this.lostSince = null;
@@ -591,7 +718,20 @@ export class Detector {
   search(frame, t) {
     this.searchedAt = t;
     const found = findScreen(frame, this.settings);
-    if (found === null) return;
+    if (found === null) {
+      this.candidateQuad = null;
+      return;
+    }
+    if (this.settings.prefer_center) {
+      const aligned = this.quad ? align(found, this.quad) : found;
+      if (!this.quad || !close(aligned, this.quad)) {
+        if (!this.candidateQuad || !close(align(found, this.candidateQuad), this.candidateQuad)) {
+          this.candidateQuad = found;
+          return;
+        }
+      }
+      this.candidateQuad = null;
+    }
     this.quad = this.quad === null ? found : align(found, this.quad); // keep the same corner as top-left
     this.quadFound = true;
     this.lostSince = null;
@@ -673,7 +813,7 @@ export class Detector {
 
     const events = [];
     if (moving) {
-      if (run === null) run = this.run = { start: previousTime, travel: 0, steps: [], peakSpeed: 0, responses: [], fired: false, still: 0 };
+      if (run === null) run = this.run = { start: previousTime, travel: 0, steps: [], peakSpeed: 0, responses: [], fired: false, still: 0, lastMotion: t };
       if (settings.confirm_swipe && t - run.start > 1.2) {
         this.run = null;
         return [];
@@ -682,6 +822,7 @@ export class Detector {
       run.responses.push(response);
       run.peakSpeed = Math.max(run.peakSpeed, Math.abs(step) / Math.max(t - previousTime, 1e-3));
       run.still = 0;
+      run.lastMotion = t;
       // The run's direction from all its frames, weighted by how clear each was (see detector.py).
       const direction = run.steps.reduce((total, s, i) => total + s * run.responses[i], 0) >= 0 ? 1 : -1;
       const along = run.steps.filter((s, i) => s * direction > 0 || (Math.abs(s) >= 0.15 && run.responses[i] < 0.35)).map(Math.abs);
@@ -702,10 +843,16 @@ export class Detector {
     } else if (run !== null) {
       // "No movement" only counts as stillness when it's clearly measured.
       if (response >= settings.still_clarity) run.still += 1;
-      if (run.still >= settings.settle_frames || t - run.start > 1.0) {
+      // A new reel can be animated enough to give weak correlation between
+      // frames. After coherent travel, a gap in vertical motion can also
+      // confirm landing. It never starts or counts a run by itself.
+      const quietLanding = settings.confirm_swipe && run.confirm &&
+        t - run.lastMotion >= (settings.quiet_landing_seconds ?? 0.11);
+      const landed = run.still >= settings.settle_frames || quietLanding;
+      if (landed || t - run.start > 1.0) {
         if (run.confirm) {
           const net = run.steps.reduce((sum, step) => sum + step, 0);
-          if (net * run.confirm >= settings.swipe_travel && run.still >= settings.settle_frames) {
+          if (net * run.confirm >= settings.swipe_travel && landed) {
             events.push(this.swipe(run, t));
             this.landedAt = t;
           }
@@ -714,6 +861,39 @@ export class Detector {
       }
     }
     return events;
+  }
+
+  trackCaptionChange(warped, t) {
+    const label = screenPatch(warped, 8, 76, 138, 168, 3);
+    const content = screenPatch(warped, 13, 91, 31, 133, 6);
+    this.caption ??= { label, content, candidate: null, checkedAt: t };
+    const baseline = this.caption;
+    if (t - baseline.checkedAt < 0.075) return [];
+    baseline.checkedAt = t;
+    const contact = t - (this.fingerAt ?? -Infinity) <= 0.52;
+    const drag = t - (this.dragAt ?? -Infinity) <= 0.46;
+    const labelChange = difference(baseline.label, label);
+    const reelChange = difference(baseline.content, content);
+    if (labelChange < (drag ? 17 : contact ? 21 : 25) || reelChange < (drag ? 21 : contact ? 24 : 27)) {
+      baseline.candidate = null;
+      if (!this.run) {
+        baseline.label = baseline.label.map((value, i) => value * 0.94 + label[i] * 0.06);
+        baseline.content = content;
+      }
+      return [];
+    }
+    if (!baseline.candidate || difference(baseline.candidate.label, label) > (contact ? 26 : 22)) {
+      baseline.candidate = { label, since: t };
+      return [];
+    }
+    if (t - baseline.candidate.since < (drag ? 0.14 : 0.23) || t - (this.landedAt ?? -Infinity) < 0.85) return [];
+    const started = this.run?.start ?? baseline.candidate.since;
+    const travel = this.run?.travel || 1;
+    const event = this.swipe({ start: started, travel, peakSpeed: 0, responses: [0.14] }, t);
+    this.landedAt = t;
+    this.run = null;
+    this.caption = { label, content, candidate: null, checkedAt: t };
+    return [event];
   }
 
   swipe(run, t) {

@@ -180,7 +180,8 @@ export class FaceCloud {
   render(dt) {
     if (!this.ready) return;
     const before = this.share;
-    this.share += (this.target - this.share) * Math.min(1, dt * 0.9);
+    const ease = -Math.expm1(-dt * 0.58);
+    this.share += (this.target - this.share) * ease;
     if (Math.abs(this.target - this.share) < 0.002) this.share = this.target;
     const speed = Math.abs(this.share - before) / Math.max(dt, 1e-3);
     this.stir += (Math.min(1, speed * 3) - this.stir) * Math.min(1, dt * 3);

@@ -1,7 +1,14 @@
-export function reelCategory(votes, frames, classifierState) {
+export function reelCategory(votes, frames, classifierState, spoken = null) {
   if (!frames) return { category: null, reason: 'No clear screen frames' };
   if (classifierState !== 'ready') return { category: null, reason: 'Classifier ' + classifierState };
-  if (votes.length < 2) return { category: null, reason: 'Too few samples' };
+  if (votes.length === 1) {
+    const vote = votes[0];
+    if (vote.category === vote.guess && vote.confidence >= 0.78 &&
+        vote.confidence - (vote.runner_up_confidence ?? 0) >= 0.5) {
+      return { category: vote.guess, reason: null };
+    }
+  }
+  if (votes.length < 2 && !spoken) return { category: null, reason: 'Too few samples' };
 
   const counts = new Map();
   for (const vote of votes) {
@@ -9,9 +16,14 @@ export function reelCategory(votes, frames, classifierState) {
     counts.set(vote.guess, (counts.get(vote.guess) ?? 0) + 1);
   }
   for (const [category, count] of counts) {
-    if (count > votes.length / 2) return { category, reason: null };
+    if (votes.length >= 2 && count > votes.length / 2) return { category, reason: null };
   }
-  return { category: null, reason: 'Categories unclear or split' };
+  if (spoken && votes.some(vote =>
+    (vote.guess === spoken && vote.confidence >= 0.25) ||
+    (vote.runner_up === spoken && vote.runner_up_confidence >= 0.20))) {
+    return { category: spoken, reason: 'Supported by reel audio' };
+  }
+  return { category: null, reason: votes.length < 2 ? 'Too few samples' : 'Categories unclear or split' };
 }
 
 // Classify the content inside the portrait feed, away from its status bar,

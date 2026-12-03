@@ -2,21 +2,23 @@
 // line and hold. {caste}, {line}, {test}, {proof} fill in. Lines are drafts.
 export const STAGES = {
   // Engage
-  idle:     { say: 'Sit. I have been waiting.' },
+  idle:     { say: 'Place your phone face up in the marked area. Scroll your feed. I will assign you a role after I read 15 reels or two minutes pass. You choose whether your portrait stays on the wall.' },
   seen:     { say: 'I see you. You have not been sorted.', hold: 4 },
-  consent:  { say: 'Placing your phone means you agree to be sorted, in public.' },
-  you:      { say: 'Good. Show me what you like.', patience: 25, guessAfter: 5, nudge: 'You have nothing to show me? Then I will guess.' },
-  assessing:{ say: 'Noted.', fullAtReels: 30, fullAtSeconds: 180 },
+  consent:  { say: 'Place your phone face up in the marked area.' },
+  you:      { say: 'Scroll when you are ready. Pause briefly on each reel so I can read it.', patience: 25, nudge: 'Adjust your phone until the screen outline appears, then scroll.' },
+  assessing:{ say: '', fullAtReels: 15, fullAtSeconds: 120 },
   // Result
-  sorted:   { say: 'You are {caste}. {line}', hold: 5 },
+  sorted:   { say: 'You have been sorted. Please stop scrolling. You are {caste}.', hold: 5 },
   // Proof
   task:     { say: '{test}', limit: 30 },
   proof:    { say: '{proof}', hold: 6 },
   // The wipe (the take-home QR shows here)
   // The wall keeps the visitor unless they press STOP here (Charlie, Nov 30).
-  wipe:     { say: 'Deleting your data. Take your profile. The wall keeps you as I saw you. Press STOP to erase your face.', hold: 12,
-              stop: 'Stopped. Deleting everything. Nothing kept.', left: 'Leave. You were nearly sorted. Nothing kept.',
-              erase: 'Erased. Your face is gone from the wall. Nothing kept.' },
+  choice: { say: "May we use your session data for this exhibit and keep your portrait on the wall?" },
+  debrief: { say: "Here is what I inferred from your session." },
+  wipe:     { say: 'Take your exhibit profile. Join the exhibit Wi-Fi and scan the code or enter the pickup code.', hold: 12,
+              stop: 'Session ended.', left: 'Leave. You were nearly sorted. Nothing kept.',
+              erase: 'Take your exhibit profile. Join the exhibit Wi-Fi and scan the code or enter the pickup code.' },
   reset:    { say: '', hold: 3 },
 };
 
@@ -43,4 +45,4 @@ export const LEAVE = {
   lifted: 10,     // phone off the platform this long during a visit: it ends early
 };
 
-export const ORDER = ['idle', 'seen', 'consent', 'you', 'assessing', 'sorted', 'task', 'proof', 'wipe', 'reset'];
+export const ORDER = ['idle', 'seen', 'consent', 'you', 'assessing', 'sorted', 'task', 'proof', 'choice', 'debrief', 'wipe', 'reset'];

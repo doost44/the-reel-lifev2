@@ -8,20 +8,20 @@
 </head>
 <body>
 <main id="screen"></main>
-<section id="wallview" hidden></section>
 <aside id="sim" hidden></aside>
 <script type="module">
 import { Bus } from './js/bus.js';
 import { Visit } from './js/visit.js';
 import { Screen } from './js/screen.js';
-import { Wall } from './js/wall.js';
 import { CONFIG } from './js/config.js';
+import { mountReelAudio } from './js/reel-audio.js';
 import { mountSim } from './js/sim.js';
+import { cameraRoles } from './js/camera-roles.js';
 import { Eye } from './js/eye.js';
 import { mountCameraSettings, watchPhone } from './js/phone.js';
 
 const params = new URLSearchParams(location.search);
-const sim = params.has('sim');
+let sim = params.has('sim');
 
 // Settings changed in editing mode stick on this computer (Charlie, Dec 1). Voice is on by default.
 const SETTINGS = 'reel-life-settings';
@@ -36,19 +36,51 @@ const visit = new Visit(bus, () => t);
 // In the sim the "open link" goes to the bundled profile page; the QR always carries the public link.
 // The webcam: on by itself at the exhibit, on a button in the sim (?nocam keeps it off).
 const eye = new Eye(bus);
-let camerasStarting = false;
+let camerasStarting = false, phoneRunning = false, camerasRequested = false;
+bus.on('phone.status', ({status}) => {
+  phoneRunning = ['Connecting','Place phone','Phone placed','Adjust phone into the outline'].includes(status);
+});
 async function startCameras() {
-  if (camerasStarting) return;
-  camerasStarting = true;
-  await eye.start(settings.faceCamera);
-  await watchPhone(settings.phoneCamera, bus, eye.deviceId, settings, saveSettings);
+  if (camerasStarting || !navigator.mediaDevices) return;
+  camerasRequested = camerasStarting = true;
+  try {
+    const media = navigator.mediaDevices;
+    let devices = await media.enumerateDevices();
+    if (!devices.some(d => d.kind === 'videoinput' && d.label)) {
+      const probe = await media.getUserMedia({video:true,audio:false});
+      probe.getTracks().forEach(track => track.stop());
+      devices = await media.enumerateDevices();
+    }
+    const roles = cameraRoles(devices, settings);
+    for (const [role, device] of Object.entries(roles)) {
+      if (!device) continue;
+      if (role === 'phone' && settings.phoneCalibration?.device === settings.phoneCamera)
+        settings.phoneCalibration.device = device.deviceId;
+      settings[role + 'Camera'] = device.deviceId;
+      settings[role + 'Label'] = device.label;
+    }
+    saveSettings();
+    document.getElementById('sim').dispatchEvent(new Event('camera-roles-ready'));
+    if (roles.face) await eye.start(roles.face.deviceId);
+    if (!phoneRunning && roles.phone) await watchPhone(roles.phone.deviceId, bus, eye.deviceId, settings, saveSettings);
+    if (!roles.phone && !phoneRunning) bus.emit('phone.status', {status:settings.phoneOff ? 'Phone camera off' : 'Connect or assign phone camera'});
+  } catch (error) {
+    bus.emit('phone.status', {status: error.name === 'NotAllowedError' ? 'Allow camera access' : 'Check camera connection'});
+  } finally { camerasStarting = false; }
 }
-const screen = new Screen(document.getElementById('screen'), bus, { voice: settings.voice, previewBase: sim ? 'profile.html' : null, eye });
+navigator.mediaDevices?.addEventListener('devicechange', () => {
+  if (camerasRequested) setTimeout(startCameras, 700);
+});
+const screen = new Screen(document.getElementById('screen'), bus, { voice: settings.voice && !params.has('mute'), previewBase: sim ? 'profile.html' : null, eye });
 screen.onStage(visit.snapshot());
 setInterval(() => {
   const now = performance.now();
-  t += ((now - last) / 1000) * (visit.stage === 'task' ? 1 : speed);
+  t += ((now - last) / 1000) * (['you', 'assessing', 'task', 'choice', 'wipe'].includes(visit.stage) ? 1 : speed);
   last = now; visit.tick();
+  const remaining = visit.scrollTimeLeft();
+  const clock = document.querySelector('.scroll-clock');
+  const text = remaining === null ? '' : Math.ceil(remaining) + ' s';
+  if (clock.textContent !== text) clock.textContent = text;
 }, 100);
 
 // The wall runs in its own window (wall.html) on the second screen and follows this visit.
@@ -57,18 +89,33 @@ bus.on('stage', (s) => channel?.postMessage({ type: 'stage', s: JSON.parse(JSON.
 bus.on('face.kept', (d) => channel?.postMessage({ type: 'face.kept', d }));
 
 // Arcade buttons arrive as keys from the USB encoder: S is STOP, L is LIKE.
-addEventListener('keydown', (e) => { if (e.key === 's' || e.key === 'S') bus.emit('stop'); });
+addEventListener('keydown', (e) => {
+  if (e.altKey && e.shiftKey && e.code === 'KeyR' && !e.repeat) {
+    e.preventDefault();
+    bus.emit('force', { stage: 'reset' });
+  } else if (e.altKey && e.shiftKey && e.code === 'KeyN' && !e.repeat) {
+    e.preventDefault();
+    bus.emit('operator.swipe');
+  } else if (e.key === 's' || e.key === 'S') bus.emit('stop');
+});
 
-if (sim) {
-  document.body.classList.add('with-sim');
-  const panel = document.getElementById('sim'), wallview = document.getElementById('wallview');
-  panel.hidden = false; wallview.hidden = false;
-  new Wall(wallview, bus);   // the wall, inline beside the mirror, for testing on one screen
-  mountSim(panel, bus, visit, { screen, startCameras, setSpeed: (v) => { speed = v; }, settings, saveSettings });
-  mountCameraSettings(panel, settings, saveSettings);
-} else {
-  addEventListener('keydown', (e) => { if (e.key === 'l' || e.key === 'L') bus.emit('reel.liked', {}); });
+const panel = document.getElementById('sim');
+mountSim(panel, bus, visit, {
+  screen, startCameras, setSpeed: v => { speed = sim ? v : 1; },
+  settings, saveSettings, isEditing: () => sim,
+});
+mountCameraSettings(panel, settings, saveSettings);
+mountReelAudio(bus, settings, saveSettings, panel.querySelector('.reel-audio-toggle'), panel.querySelector('.reel-audio-status'));
+function showEditor(on) {
+  sim = on;
+  speed = on ? settings.speed : 1;
+  document.body.classList.toggle('with-sim', on);
+  panel.hidden = !on;
 }
+showEditor(sim);
+addEventListener('keydown', e => {
+  if (!sim && !e.repeat && (e.key === 'l' || e.key === 'L')) bus.emit('reel.liked', {});
+});
 if (!params.has('nocam')) startCameras();
 window.reel = { bus, visit, eye };
 
@@ -81,7 +128,16 @@ window.reel = { bus, visit, eye };
   dot.style.cssText = 'all:unset;position:fixed;right:12px;bottom:12px;width:9px;height:9px;border-radius:50%;background:#fff;opacity:.7;cursor:pointer;z-index:50;box-sizing:border-box;';
   code.style.cssText = 'position:fixed;right:30px;bottom:6px;width:64px;padding:3px 6px;font:13px ui-monospace,monospace;background:#111;color:#eee;border:1px solid #555;z-index:50;';
   document.body.append(code, dot);
-  const go = (on) => { const q = new URLSearchParams(location.search); on ? q.set('sim', '') : q.delete('sim'); location.search = q.toString().replace(/sim=(&|$)/, 'sim$1'); };
+  const go = on => {
+    showEditor(on);
+    code.hidden = true;
+    code.value = '';
+    dot.setAttribute('aria-label', on ? 'Leave editing mode' : 'Editing mode');
+    const url = new URL(location.href);
+    if (on) url.searchParams.set('sim', '');
+    else url.searchParams.delete('sim');
+    history.replaceState(null, '', url);
+  };
   dot.onclick = () => { if (sim) return go(false); code.hidden = !code.hidden; code.value = ''; if (!code.hidden) code.focus(); };
   code.onkeydown = (e) => {
     e.stopPropagation(); // typing the code must not press STOP or LIKE

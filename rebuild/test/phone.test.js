@@ -7,14 +7,15 @@ import { reelCategory } from '../js/phone-reel.js';
 test('phone labels require multiple samples and a clear majority', () => {
   const food = { category: 'Food', guess: 'Food', confidence: 0.8, runner_up_confidence: 0.15 };
   const tie = { ...food, confidence: 0.48, runner_up_confidence: 0.46 };
-  assert.equal(reelCategory([food], 1, 'ready').category, null);
+  assert.equal(reelCategory([{ ...food, confidence: 0.6 }], 1, 'ready').category, null);
+  assert.equal(reelCategory([food], 1, 'ready').category, 'Food');
   assert.equal(reelCategory([food, tie], 2, 'ready').category, null);
   assert.equal(reelCategory([food, tie, food], 3, 'ready').category, 'Food');
   assert.equal(reelCategory([], 0, 'ready').reason, 'No clear screen frames');
 });
 
 test('settled swipes count once and a snap back cancels the swipe', () => {
-  function simulate(steps) {
+  function simulate(steps, clarity = 0.8) {
     const detector = Object.create(Detector.prototype);
     Object.assign(detector, {
       previous: null, run: null, landedAt: null, swipes: 0,
@@ -23,13 +24,19 @@ test('settled swipes count once and a snap back cancels the swipe', () => {
         refractory_seconds: 0.3, swipe_travel: 0.35, min_follow_through: 0.1,
         settle_frames: 2, still_clarity: 0.25, confirm_swipe: true,
       },
-      correlator: { correlate: () => [[0, -steps.shift() * WARP_HEIGHT], 0.8] },
+      correlator: { correlate: () => {
+        const step = steps.shift();
+        return [[0, -step * WARP_HEIGHT], step ? 0.8 : clarity];
+      } },
     });
     return [null, ...steps].flatMap((_, i) => detector.trackMotion(new Uint8Array([10, 30]), i * 0.05));
   }
   assert.equal(simulate([0.2, 0.2, 0, 0, 0]).length, 1);
   assert.equal(simulate([0.2, 0.2, -0.2, -0.2, 0, 0]).length, 0);
   assert.equal(simulate([0.55, 0, 0]).length, 0);
+  assert.equal(simulate([0.2, 0.2, 0, 0, 0, 0], 0.05).length, 1);
+  assert.equal(simulate([0.2, 0.2, -0.2, -0.2, 0, 0, 0, 0], 0.05).length, 0);
+  assert.equal(simulate([0, 0, 0, 0, 0], 0.05).length, 0);
 });
 
 test('a short occlusion preserves phone presence', () => {

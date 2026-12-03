@@ -37,7 +37,11 @@ function invert(m) {
 
 // A point clicked on the camera picture (fractions of it) as fractions of the upright screen, or null if it's off the screen.
 export function pointOnScreen(point, frameSize, quad, rotate) {
-  const [u, v] = apply(screenTransform(quad, rotate), [point[0] * frameSize[0], point[1] * frameSize[1]]);
+  return normalizedScreenPoint(screenTransform(quad, rotate), [point[0] * frameSize[0], point[1] * frameSize[1]]);
+}
+
+export function normalizedScreenPoint(transform, pixels) {
+  const [u, v] = apply(transform, pixels);
   const fu = u / (STILL_SIZE[0] - 1);
   const fv = v / (STILL_SIZE[1] - 1);
   if (!(fu >= 0 && fu <= 1 && fv >= 0 && fv <= 1)) return null;
@@ -111,7 +115,7 @@ export class HeartWatcher {
   }
 
   // One frame. still: the screen isn't moving (no swipe under way). Returns like and unlike events.
-  process(frame, quad, rotate, t, still, landedAt) {
+  process(frame, quad, rotate, t, still, landedAt, tap = false) {
     if (this.button === null || quad === null) {
       this.box = null;
       return [];
@@ -124,7 +128,7 @@ export class HeartWatcher {
       this.count = 0;
       return [];
     }
-    const reading = this.share >= settings.red_share ? 'red' : this.share <= settings.outline_share ? 'outline' : null;
+    const reading = this.share >= (tap && this.state === 'outline' ? settings.red_share * 0.72 : settings.red_share) ? 'red' : this.share <= settings.outline_share ? 'outline' : null;
     if (reading === null) {
       this.reading = null;
       this.count = 0;

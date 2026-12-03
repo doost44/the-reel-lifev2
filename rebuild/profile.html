@@ -26,6 +26,7 @@ dd { margin: 0; }
 <body>
 <main id="card"><h1>THE REEL LIFE</h1><p class="sub">Scan the QR code at the exhibit to see your profile here.</p></main>
 <script type="module">
+import { renderDebrief } from './js/debrief.js';
 import { unpackFace, drawFace } from './js/miniface.js';
 // Everything shown here comes from the link itself (after the #). Browsers do not
 // send that part to any server, and this page sends nothing anywhere.
@@ -61,6 +62,7 @@ try {
     const img = el('img'); img.alt = 'your face, as the wall keeps it';
     img.onerror = packed; img.src = `data/portraits/${still}.png`; face.append(img);
   } else packed();
+  if (new URLSearchParams(location.search).has('text')) face.hidden = true;
   card.append(face, el('p', p.t.toUpperCase(), 'caste'));
   card.append(el('p', p.c !== p.t ? `Sorted ${p.c}. Moved to ${p.t} after the test.` : CLAIMS[p.t], 'sub'));
   const dl = el('dl');
@@ -73,8 +75,12 @@ try {
   row('Typical watch', `${p.d} s`);
   row('Skipped', `${p.k}%`);
   row('Focus', `${p.f}% of likes in your top two categories`);
-  card.append(dl);
-  card.append(el('p', (still || you ? 'The face above is the machine\'s version of you, as its wall keeps it: dots in your colours, not a photo. ' : 'The face above is the template the machine gave you, not a photo of you. ') + 'This page was built from the link you scanned. The exhibit deleted your reels, frames and this profile. It kept one thing: the machine\'s version of your face, on its wall, made of coarse, cold dots in your colours. Not a photo. You could erase it by pressing STOP at the end. This page sends nothing anywhere.', 'note'));
+  if (Array.isArray(p.r)) {
+    const summary = el('section');
+    renderDebrief(summary, p);
+    card.append(summary);
+  } else card.append(dl);
+  card.append(el('p', new URLSearchParams(location.search).has('text') ? 'You chose to erase your portrait.' : 'This is your exhibit result.', 'note'));
 } catch (e) { /* the default card stays */ }
 </script>
 </body>

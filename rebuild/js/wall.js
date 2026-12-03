@@ -150,7 +150,7 @@ export class Wall {
   onStage(s) {
     if (s.stage === 'sorted') { this.outcome = null; this.place(s.verdict.caste); }
     if (s.stage === 'proof' && s.outcome) { this.outcome = s.outcome; this.place(s.outcome.to, s.outcome.to === 'Invalid'); }
-    if (s.stage === 'wipe' && this.you) (this.outcome && s.endedBy !== 'stop' ? this.keep() : this.remove());
+    if (s.stage === 'wipe' && this.you) (this.outcome && !s.endedBy ? this.keep() : this.remove());
     if (s.stage === 'wipe' && s.endedBy === 'erase') this.erase();
     if (['reset', 'idle'].includes(s.stage)) this.commit();
     if (s.stage === 'idle' && this.you) this.remove();

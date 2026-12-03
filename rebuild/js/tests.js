@@ -93,6 +93,10 @@ export const TESTS_UI = {
     const key = (e) => { if (e.key === 'ArrowLeft') turn('left'); if (e.key === 'ArrowRight') turn('right'); };
     addEventListener('keydown', key);
     const offs = [bus.on('reel.liked', confirm), bus.on('head.turn', (d) => turn(d.dir))];
+    offs.push(bus.on('task.voice', ({word}) => {
+      if (word === 'left' || word === 'right') { turn(word); confirm(); }
+    }));
+    note.textContent += ' Say Left or Right to answer.';
     const deadline = setTimeout(end, 27000);
     return () => { clearTimeout(deadline); removeEventListener('keydown', key); offs.forEach((f) => f()); };
   },
@@ -114,7 +118,7 @@ export const TESTS_UI = {
       grid.append(t);
       return t;
     });
-    const note = h('p', 'note', 'Your face, captured while you scrolled. Held in memory only.');
+    const note = h('p', 'note', 'Select by tapping or saying a frame number from one to nine.');
     slot.append(grid, note);
     const draw = () => tiles.forEach((t, j) => { t.classList.toggle('cursor', j === cursor); t.classList.toggle('picked', chosen.has(j)); });
     const toggle = (j) => { if (finished) return; chosen.has(j) ? chosen.delete(j) : chosen.add(j); draw(); };
@@ -133,7 +137,12 @@ export const TESTS_UI = {
     const timer = setInterval(() => { cursor++; if (cursor >= 9) return verify(); draw(); }, 1700);
     draw();
     const off = bus.on('reel.liked', () => toggle(cursor));
-    return () => { clearInterval(timer); off(); };
+    const speech = bus.on('task.voice', ({word}) => {
+      const numbers = ['one','two','three','four','five','six','seven','eight','nine'];
+      const number = /^[1-9]$/.test(word) ? Number(word) - 1 : numbers.indexOf(word);
+      if (number >= 0) toggle(number);
+    });
+    return () => { clearInterval(timer); off(); speech(); };
   },
 
   // ---- Gamma: expressions on cue, scored by the face tracker; then your resting face, labelled.
@@ -171,7 +180,7 @@ export const TESTS_UI = {
     let left = WAIT, finished = false;
     const box = h('div', 'box wait', `${WAIT}`);
     const bar = h('div', 'bar'), fill = h('i'); bar.append(fill);
-    const note = h('p', 'note', 'LIKE takes one reel now.');
+    const note = h('p', 'note', 'Press LIKE or say Take one to collect one reel now.');
     slot.append(box, bar, note);
     const reel = (n) => { box.textContent = n === 1 ? `REEL: ${ctx.favourite}` : `REELS: ${ctx.favourite} x2`; box.classList.add('reel'); };
     const finish = (took) => {
@@ -187,7 +196,8 @@ export const TESTS_UI = {
       if (left <= 0) finish(2);
     }, 250);
     const off = bus.on('reel.liked', () => finish(1));
-    return () => { clearInterval(timer); off(); };
+    const speech = bus.on('task.voice', ({word}) => { if (word === 'take one' || word === 'one') finish(1); });
+    return () => { clearInterval(timer); off(); speech(); };
   },
 
   // ---- Epsilon: not tested, only averaged. Moving too much fails.

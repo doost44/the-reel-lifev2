@@ -13,8 +13,9 @@ export function mountSim(root, bus, visit, opts) {
       <label>Phone platform <select class="phone-camera"><option value="">Off</option></select></label>
       <div class="row"><button class="camera-refresh">Refresh list</button><button class="camera-apply">Restart cameras</button></div>
       <div class="phone-calibration"><canvas class="phone-preview" width="240" height="160" aria-label="Phone camera and outline"></canvas><canvas class="phone-crop" width="270" height="480" aria-label="Straightened phone screen"></canvas></div>
-      <div class="row"><button class="phone-lock">Lock phone area</button><button class="phone-heart">Set like button</button></div>
-      <small class="phone-diagnostic"></small>
+      <label>Phone crop rotation <select class="phone-rotation"><option value="0">0°</option><option value="90">90°</option><option value="180">180°</option><option value="270">270°</option></select></label>
+      <div class="row"><button class="phone-lock">Lock phone area</button><button class="phone-corners">Set phone corners</button></div>
+      <small class="corner-instructions" role="status"></small><small class="phone-diagnostic"></small>
       <a href="phone-test.html" target="_blank" rel="noopener">Open phone test feed</a>
       <small class="camera-note" role="status"></small>
       <div class="row"><button class="cam">Start cameras</button><span class="camstat">off</span></div>
@@ -23,11 +24,11 @@ export function mountSim(root, bus, visit, opts) {
     <section class="phone"><b>Phone (reels)</b>
       <div class="reel"><span class="cat">-</span><span class="secs">0.0 s</span><span class="liked"></span></div>
       <div class="row"><button class="like">LIKE (L)</button><button class="swipe">Swipe (space)</button></div></section>
-    <section><b>Arcade</b><div class="row"><button class="stop">STOP (S)</button></div></section>
+    <section><b>Operator</b><button class="discard-visit">Reset exhibit</button><button class="confirm-swipe">Confirm missed swipe</button></section><section><b>Arcade</b><div class="row"><button class="stop">STOP (S)</button></div></section>
     <section><b>Face tracker</b><div class="row"><button data-turn="left">Look left (←)</button><button data-turn="right">Look right (→)</button><button class="moved">Moved</button></div></section>
     <section><b>Fake visitor</b><div class="row">${Object.keys(VISITORS).map((c) => `<button data-v="${c}">${c}</button>`).join('')}</div></section>
     <section><b>Jump to stage</b><select class="jump">${ORDER.map((s) => `<option>${s}</option>`).join('')}</select></section>
-    <section><b>Options</b><label><input type="checkbox" class="voice"> Voice</label>
+    <section><b>Options</b><button class="reel-audio-toggle" type="button">Enable local reel audio</button><small class="reel-audio-status" role="status"></small><label><input type="checkbox" class="voice"> Voice</label>
       <label>Speed <select class="speed"><option>1</option><option>2</option><option>4</option></select>x</label></section>
     <section><b>Now</b><div class="now"></div></section>
     <section><b>Events</b><ol class="log"></ol></section>`;
@@ -45,12 +46,15 @@ export function mountSim(root, bus, visit, opts) {
     bus.emit('reel.swiped'); newReel();
   };
   $('.like').onclick = like; $('.swipe').onclick = swipe;
+  $('.confirm-swipe').onclick = () => bus.emit('operator.swipe');
+  $('.discard-visit').onclick = () => bus.emit('force', {stage:'reset'});
   $('.stop').onclick = () => bus.emit('stop');
   $('.cam').onclick = () => opts.startCameras?.();
   bus.on('eye.status', ({ status }) => { $('.camstat').textContent = status; $('.cam').disabled = status === 'on' || status === 'starting'; });
   root.querySelectorAll('[data-turn]').forEach((b) => { b.onclick = () => bus.emit('head.turn', { dir: b.dataset.turn }); });
   $('.moved').onclick = () => bus.emit('face.moved');
   addEventListener('keydown', (e) => {
+    if (!opts.isEditing?.()) return;
     if (e.target.tagName === 'SELECT' || e.target.tagName === 'INPUT') return;
     if (e.key === 'l' || e.key === 'L') like();
     else if (e.key === ' ') { e.preventDefault(); swipe(); }

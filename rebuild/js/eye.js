@@ -43,7 +43,7 @@ export class Eye {
         }
       }
       if (['wipe', 'reset', 'idle'].includes(s.stage)) this.clear();
-      if (['reset', 'idle'].includes(s.stage)) this.cloud?.reset();
+      if (['reset', 'idle'].includes(s.stage)) { this.cloud?.reset(); this.faceAnchor = null; }
     });
     bus.on('face.anchor', () => this.reader.reanchor());
   }
@@ -117,12 +117,18 @@ export class Eye {
       const files = await FilesetResolver.forVisionTasks(`${base}/wasm`);
       const options = (delegate) => ({
         baseOptions: { modelAssetPath: `${base}/${CONFIG.faceModel}`, delegate },
-        runningMode: 'VIDEO', numFaces: 1, outputFaceBlendshapes: true,
+        runningMode: 'VIDEO', numFaces: 3, outputFaceBlendshapes: true,
         // hold on to the face through bigger turns and near the frame's edges (defaults are 0.5)
         minFaceDetectionConfidence: 0.3, minFacePresenceConfidence: 0.3, minTrackingConfidence: 0.3,
       });
       try { this.landmarker = await FaceLandmarker.createFromOptions(files, options('GPU')); }
       catch { this.landmarker = await FaceLandmarker.createFromOptions(files, options('CPU')); }
+      stream.getVideoTracks()[0].addEventListener('ended', () => {
+        this.deviceId = null;
+        this.landmarker?.close();
+        this.video.remove();
+        this.setStatus('disconnected');
+      }, { once:true });
       this.setStatus('on');
       this.loop();
     } catch (e) {
@@ -135,7 +141,9 @@ export class Eye {
 
   loop() {
     let last = 0, lastT = 0, lastDraw = performance.now();
+    const video = this.video;
     const step = () => {
+      if (this.status !== 'on' || this.video !== video) return;
       requestAnimationFrame(step);
       const now = performance.now();
       if (this.cloud?.ready) { // the points draw every frame; the tracker runs at its own pace below
@@ -146,13 +154,27 @@ export class Eye {
       last = now;
       const t = Math.max(now, lastT + 1); lastT = t; // MediaPipe wants its clock to move forward
       const result = this.landmarker.detectForVideo(this.video, t);
-      const found = result.faceLandmarks?.[0];
+      const candidates = (result.faceLandmarks ?? []).map((landmarks, index) => {
+        const nose = landmarks[1];
+        const size = Math.hypot(landmarks[234].x - landmarks[454].x, landmarks[234].y - landmarks[454].y);
+        return { landmarks, index, x: nose.x, y: nose.y, size };
+      });
+      const anchor = this.faceAnchor;
+      const target = anchor ?? { x: 0.5, y: 0.50 };
+      const distance = face => Math.hypot(face.x - target.x, face.y - target.y);
+      const match = candidates
+        .filter(face => anchor ? distance(face) < Math.max(0.10, anchor.size * 0.65) &&
+          face.size >= anchor.size * 0.48 && face.size <= anchor.size * 1.9
+          : face.x > 0.24 && face.x < 0.76 && face.size > 0.10)
+        .sort((a, b) => distance(a) - distance(b))[0];
+      const found = match?.landmarks;
+      if (match) this.faceAnchor = { x: match.x, y: match.y, size: match.size };
       let face = null;
       if (found) {
         const points = new Float32Array(found.length * 3);
         found.forEach(({ x, y, z }, i) => points.set([x, y, z], i * 3));
         const shapes = {};
-        for (const { categoryName, score } of result.faceBlendshapes?.[0]?.categories ?? []) shapes[categoryName] = score;
+        for (const { categoryName, score } of result.faceBlendshapes?.[match.index]?.categories ?? []) shapes[categoryName] = score;
         face = { points, shapes };
       }
       this.face = face;

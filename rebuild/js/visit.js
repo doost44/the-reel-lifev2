@@ -2,7 +2,7 @@
 // on the bus, keeps time with the clock it's given, and announces each stage.
 // It draws nothing and keeps nothing after the wipe.
 import { STAGES, LEAVE, CONDITIONING, TESTS } from './stages.js';
-import { sort, demote } from './castes.js';
+import { sort, demote, CATEGORY_VALUE } from './castes.js';
 
 export class Visit {
   constructor(bus, clock = () => performance.now() / 1000) {
@@ -16,13 +16,28 @@ export class Visit {
     on('phone.placed', this.onPhonePlaced);
     on('phone.lifted', () => { this.phoneDown = false; this.liftedAt = this.clock(); });
     on('reel.ended', this.onReel);
+    // The camera listener handles corrections when available. Otherwise the
+    // operator can still record a witnessed transition with unknown content.
+    bus.on('*', (request, name) => {
+      if (name !== 'operator.swipe' || request.handled || !['you', 'assessing'].includes(this.stage)) return;
+      const now = this.clock();
+      if (now - this.reelStart < 0.8) return;
+      this.onReel({ watched: now - this.reelStart, transition: Symbol('operator swipe') });
+    });
     on('reel.liked', this.onLike);
     on('task.done', (d) => { if (this.stage === 'task') this.finish(d); });
+    on('portrait.choice', ({ keep }) => {
+      if (this.stage !== 'choice' || typeof keep !== 'boolean') return;
+      this.endedBy = keep ? null : 'erase';
+      this.to('debrief');
+    });
+    on('debrief.continue', () => { if (this.stage === 'debrief') this.to('wipe'); });
     on('stop', this.onStop);
     on('force', (d) => this.to(d.stage));
   }
 
   reset() {
+    this.transitions = new Set();
     this.reels = [];          // { watched, liked, category }
     this.current = null;      // the reel on screen: { started, liked, category }
     this.verdict = null;
@@ -33,7 +48,7 @@ export class Visit {
     this.phoneDown = false;
     this.liftedAt = null;
     this.goneAt = null;
-    this.assessStart = null;
+    this.scrollingSince = null;
     this.nudged = false;     // said the 'nothing to show me' line at You
   }
 
@@ -42,7 +57,10 @@ export class Visit {
     this.since = this.clock();
     if (stage === 'wipe') this.bus.emit('wipe.begin', { reels: this.reels.length, likes: this.reels.filter((r) => r.liked).length });
     if (stage === 'reset') { this.reset(); this.bus.emit('wipe.done', {}); }
-    if (stage === 'assessing') this.assessStart = this.clock();
+    if (stage === 'you' || stage === 'assessing') {
+      this.scrollingSince ??= this.since;
+      if (stage === 'you') this.reelStart = this.since;
+    }
     if (stage === 'sorted') this.verdict = sort(this.reels);
     this.bus.emit('stage', this.snapshot());
   }
@@ -76,6 +94,7 @@ export class Visit {
   snapshot() {
     return {
       stage: this.stage, line: this.line(), reels: this.reels.length,
+      reelDetails: this.reels.map(r => ({ ...r })),
       likes: this.reels.filter((r) => r.liked).length, guess: this.guess, verdict: this.verdict,
       favourite: this.favourite(), taskResult: this.taskResult, outcome: this.outcome, endedBy: this.endedBy, elapsed: this.clock() - this.since,
     };
@@ -100,10 +119,19 @@ export class Visit {
   }
 
   // A reel finished on the phone (swiped away). category may arrive later as null.
-  onReel({ watched, liked = false, category = null }) {
+  onReel({ watched, liked = false, category = null, transition } = {}) {
+    if (!Number.isFinite(watched) || watched < 0 || (transition && this.transitions.has(transition))) return;
+    if (!['you', 'assessing'].includes(this.stage)) return;
+    if (this.scrollTimeLeft() === 0) return this.checkFull();
+    if (transition) this.transitions.add(transition);
+    this.reelStart = this.clock();
+    if (!Object.hasOwn(CATEGORY_VALUE, category)) {
+      this.bus.emit('reel.unreadable', { watched });
+      return;
+    }
     if (this.stage === 'you') this.to('assessing');
-    if (this.stage !== 'assessing') return;
     this.reels.push({ watched, liked, category });
+    this.bus.emit('reel.accepted', { watched, liked, category, complete: this.reels.length === STAGES.assessing.fullAtReels });
     this.guess = sort(this.reels);
     this.bus.emit('guess', this.guess);
     this.checkFull();
@@ -116,19 +144,20 @@ export class Visit {
 
   onStop() {
     // In the wipe, a visitor the wall is keeping can still say no: STOP erases their face.
-    if (this.stage === 'wipe' && !this.endedBy && this.outcome) {
-      this.endedBy = 'erase';
-      return this.bus.emit('stage', this.snapshot());
-    }
+    if (['choice', 'debrief'].includes(this.stage)) return;
     if (['idle', 'wipe', 'reset'].includes(this.stage)) return;
     this.endedBy = 'stop';
     this.to('wipe');
   }
 
+  scrollTimeLeft() {
+    if (this.scrollingSince === null || !['you', 'assessing'].includes(this.stage)) return null;
+    return Math.max(0, STAGES.assessing.fullAtSeconds - (this.clock() - this.scrollingSince));
+  }
+
   checkFull() {
     const st = STAGES.assessing;
-    const secs = this.clock() - this.assessStart;
-    if (this.reels.length >= st.fullAtReels || secs >= st.fullAtSeconds) this.to('sorted');
+    if (this.reels.length >= st.fullAtReels || this.scrollTimeLeft() === 0) this.to('sorted');
   }
 
   // Call often (each frame, or every 250 ms). Moves on by time.
@@ -140,13 +169,15 @@ export class Visit {
       this.endedBy = 'left';
       return this.to('wipe');
     }
-    if (this.stage === 'seen' && held >= st.hold) return this.to('consent');
-    // Nothing shown at You: the machine says so, then guesses from nothing (sorted as it can).
+    if (this.stage === 'seen' && held >= st.hold) return this.to(this.phoneDown ? 'you' : 'consent');
+    if (visiting && this.scrollTimeLeft() === 0) return this.checkFull();
+    // Offer help before the scrolling limit.
     if (this.stage === 'you' && !this.nudged && held >= st.patience) { this.nudged = true; return this.bus.emit('stage', this.snapshot()); }
-    if (this.stage === 'you' && this.nudged && held >= st.patience + st.guessAfter) return this.to('sorted');
+
     if (this.stage === 'assessing') return this.checkFull();
     if (this.stage === 'task' && held >= st.limit) return this.finish({ passed: false, timedOut: true, proof: 'Out of time.' });
-    const next = { sorted: 'task', proof: 'wipe', wipe: 'reset', reset: 'idle' }[this.stage];
-    if (next && held >= st.hold) this.to(next);
+    const next = { sorted: 'task', proof: 'choice', wipe: 'reset', reset: 'idle' }[this.stage];
+    const hold = this.stage === 'wipe' && this.outcome && (!this.endedBy || this.endedBy === 'erase') ? Infinity : st.hold;
+    if (next && held >= hold) this.to(next);
   }
 }

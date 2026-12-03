@@ -9,7 +9,10 @@ latest build. For test mode (exhibit.html?test, wall.html?test) it also takes PO
     POST /api/test/<session>/shot/<name>.png  body: PNG bytes, saved as shots/<name>.png
     POST /api/test/<session>/report           writes report.md from the events and notes
 """
+import time
+import threading
 import datetime
+import hashlib
 import http.server
 import json
 import re
@@ -18,14 +21,18 @@ import socket
 import subprocess
 import sys
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import urlsplit, parse_qs
+
+pickups = {}
+pickup_lock = threading.Lock()
 
 REBUILD = Path(__file__).resolve().parents[1]
 ROOT = REBUILD.parent                       # the repo: pages are under /rebuild/
+SERVER_VERSION = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
 DATA = REBUILD / "data" / "tests"
 PORTRAITS = REBUILD / "data" / "portraits"   # the wall's faces, for visitors' phones (Charlie, Nov 30)
 PORTRAIT = re.compile(r"^[A-Za-z0-9_-]{16,64}$")
-PHONE_FILES = {"/rebuild/phone-test.html", "/rebuild/profile.html", "/rebuild/js/miniface.js"}
+PHONE_FILES = {"/rebuild/phone-test.html", "/rebuild/profile.html", "/rebuild/js/miniface.js", "/rebuild/js/debrief.js"}
 PHONE_TEMPLATE = re.compile(r"/rebuild/assets/offspring/templates-cut/(Alpha|Beta|Gamma|Delta|Epsilon|Invalid)\.png")
 PHONE_PORTRAIT = re.compile(r"/rebuild/data/portraits/[A-Za-z0-9_-]{16,64}\.png")
 SESSION = re.compile(r"^\d{4}-\d\d-\d\d_\d{4}(-\d{1,3})?$")
@@ -180,12 +187,37 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         return super().send_head()
 
     def do_GET(self):
-        if self.is_local() and self.path.split("?", 1)[0] == "/api/lan":
+        address = urlsplit(self.path)
+        if address.path == '/pickup':
+            code = parse_qs(address.query).get('code', [''])[0].strip().upper()
+            with pickup_lock:
+                entry = pickups.get(code)
+            if entry and entry[0] > time.monotonic():
+                self.send_response(303)
+                self.send_header('Location', '/rebuild/profile.html' + entry[1])
+                self.end_headers()
+                return
+            message = 'Code expired or unknown. Try again.' if code else 'Enter the code on the exhibit screen.'
+            page = ('<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><title>Reel Life pickup</title>'
+                    '<main><h1>Collect your profile</h1><p>' + message + '</p><form><label>Pickup code <input name="code" '
+                    'maxlength="8" required autofocus></label><button>Open profile</button></form></main>').encode()
+            self.send_response(200)
+            self.send_header('Content-Type', 'text/html; charset=utf-8')
+            self.send_header('Content-Length', str(len(page)))
+            self.end_headers()
+            self.wfile.write(page)
+            return
+        if self.is_local() and address.path == "/api/build":
+            return self.reply(200, {"root": str(ROOT), "server": SERVER_VERSION})
+        if self.is_local() and address.path == "/api/lan":
             return self.reply(200, {"ip": lan_ip(), "port": self.server.server_address[1]})
         return super().do_GET()
 
     def end_headers(self):
         self.send_header("Cache-Control", "no-store, must-revalidate")
+        if self.is_local():
+            self.send_header("Cross-Origin-Opener-Policy", "same-origin")
+            self.send_header("Cross-Origin-Embedder-Policy", "require-corp")
         super().end_headers()
 
     def reply(self, code, obj):
@@ -204,6 +236,26 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         if size > MAX_BODY:
             return self.reply(413, {"error": "too big"})
         body = self.rfile.read(size) if size else b""
+        if parts == ['api', 'pickup', 'renew']:
+            code = body.decode('ascii', errors='replace')
+            with pickup_lock:
+                entry = pickups.get(code)
+                if entry:
+                    pickups[code] = (time.monotonic() + 3600, entry[1])
+            return self.reply(200 if entry else 404, {'ok': bool(entry)})
+        if parts == ['api', 'pickup']:
+            suffix = body.decode('ascii', errors='replace')
+            if not re.fullmatch(r'(?:\?p=[\w-]{16,64}|\?text=1)?#[A-Za-z0-9_.-]{1,12000}', suffix):
+                return self.reply(400, {'error':'invalid profile'})
+            with pickup_lock:
+                now = time.monotonic()
+                for old in [k for k,v in pickups.items() if v[0] <= now]:
+                    del pickups[old]
+                code = secrets.token_hex(4).upper()
+                while code in pickups:
+                    code = secrets.token_hex(4).upper()
+                pickups[code] = (now + 3600, suffix)
+            return self.reply(200, {'code': code})
         if parts == ["api", "portrait"]:  # a kept face, for the visitor's phone
             if body[:8] != b"\x89PNG\r\n\x1a\n":
                 return self.reply(400, {"error": "not a PNG"})

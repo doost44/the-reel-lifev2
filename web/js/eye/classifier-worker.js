@@ -1,6 +1,5 @@
 // Runs CLIP's image model for classifier.js, on a thread of its own: ONNX
-// Runtime Web (web/vendor/onnxruntime-web), one CPU thread (GitHub Pages
-// can't give pages the isolation that more threads need). A classic worker,
+// Runtime Web (web/vendor/onnxruntime-web), two CPU threads on the local server, one on static hosts. A classic worker,
 // as ONNX Runtime's script loads with importScripts.
 //
 // From the eye: load { id, model, runtime }, classify { id, pixels (3×224×224 Float32Array) }.
@@ -13,7 +12,7 @@ self.onmessage = async ({ data }) => {
     if (data.kind === 'load') {
       importScripts(`${data.runtime}ort.wasm.min.js`);
       self.ort.env.wasm.wasmPaths = data.runtime;
-      self.ort.env.wasm.numThreads = 1;
+      self.ort.env.wasm.numThreads = self.crossOriginIsolated ? 2 : 1;
       self.ort.env.logLevel = 'error';
       const response = await fetch(data.model);
       if (!response.ok) throw new Error(`the model: ${response.status}`);

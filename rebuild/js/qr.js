@@ -8,6 +8,7 @@ export function profilePayload(snapshot) {
   const v = snapshot.verdict, o = snapshot.outcome, s = v.signals;
   return {
     v: 1, c: v.caste, t: o?.to ?? v.caste, ok: o ? (o.passed ? 1 : 0) : null, p: o?.proof ?? '', w: v.why,
+    r: snapshot.reelDetails?.map(reel => [reel.category, +reel.watched.toFixed(1), reel.liked ? 1 : 0]),
     n: s.reels, l: s.likes, d: +s.dwell.toFixed(1), k: Math.round(s.skipRate * 100), f: Math.round(s.focus * 100),
   };
 }
